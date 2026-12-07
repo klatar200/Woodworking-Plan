@@ -49,6 +49,11 @@ jobs:
       - name: Test
         run: npm test
 
+      # GO_LIVE_FIXES S-21: fail on any high/critical production advisory not on the
+      # accepted list in scripts/audit-gate.mjs (S-01 regressed silently for 7 weeks).
+      - name: Dependency audit
+        run: node scripts/audit-gate.mjs
+
       - name: Build
         run: npm run build
         env:
