@@ -15,6 +15,173 @@ monetization), not reachability — the site is already publicly reachable.
 
 ---
 
+## V — Full-application audit plan (written 2026-12-07, rev 3 same day after a cold review, NOT YET RUN)
+
+**Objective:** before launch, prove each customer-facing feature works, is safe, and gives correct
+numbers, with one binary check per behaviour and a GO/NO-GO verdict at the end. Builds on the
+2026-10-17 (D-/S-), 2026-10-23 (C-) and 2026-12-07 (O-06..08, S-20..23) audits: a check that hits
+a known finding cites its id and does not re-audit it. A new FAIL becomes a new `D-`/`S-`/`O-`/`C-`
+row in the tables below; fixes go to sprints (CLAUDE.md §9). This is an audit, not a sprint: no
+pack, no SPRINT_LOG row.
+
+### V.1 Guardrails (bind every check; a breach voids that check's result)
+- G-1 **Audit, don't fix.** Running a check changes no app code, content, dependency or config. Audit tooling (Playwright, `@axe-core/playwright`, Lighthouse, exiftool) is installed in a scratch dir outside the repo. Only `audit/full-app/` (evidence) and this section's tick boxes are written. A FAIL is filed; the fix is a later sprint.
+- G-2 **Evidence or it didn't happen.** Every tick cites the command + its output, or a file in `audit/full-app/<V-id>.*` (screenshot, log, HTML, SQL text + rows). Write files with tool out-flags, never PowerShell `>` (CLAUDE.md §9).
+- G-3 **Checks are frozen once the run starts.** The first tick freezes the check text. A wrong check is not edited: mark it `VOID (reason)` and append a corrected check with a new id (V-1xx).
+- G-4 **Tier 0 gates the rest.** Any Tier 0 FAIL ⇒ stop, file it, wait for the fix, re-run Tier 0, then continue. Results gathered on a broken platform are discarded.
+- G-5 **Prod data is shared with dev (O-03).** Allowed writes: rows owned by test users A/B/C, made through the app UI or through a real app form whose fields were edited in devtools (forged posts in V-13..V-23). Free-text values start `audit-<date>-`. Visiting plans writes anonymous `PlanView` rows that cannot be removed; accepted noise. No direct SQL `insert/update/delete`, no `db:seed`, `reset-plans-db`, or `prisma migrate dev` against prod. SQL reads only via V.3's read-only runner.
+- G-6 **No load or abuse beyond one user.** V-22 crosses the configured limit once. No scanners, fuzzers or load tools against notchplans.com (Vercel Hobby fair use).
+- G-7 **No money, no accounts in Keagan's name.** Test users only; no paid tool, plan or trial. A check that needs either is `BLOCKED`.
+- G-8 **Runner records, grader grades.** The runner ticks a box with its evidence path only, never a result. A fresh-context subagent that has not seen the runner's reasoning reads this section + `audit/full-app/` and writes `audit/full-app/SCORECARD.md` (one line per id: result, evidence, finding id). One writer per file; the runner never edits SCORECARD.
+- G-9 **Retry limit.** A check that errors for environmental reasons (cold Neon, flaky network) may be re-run ≤3 times; then it is `BLOCKED (reason)`. A real FAIL is never re-run hoping for PASS.
+- G-10 **Secrets.** Never paste env values, tokens or cookies into evidence; V-03 records names only.
+
+### V.2 Grade scale
+**Per check — exactly one result (assigned by the grader, G-8):**
+| Result | Meaning |
+|---|---|
+| PASS | Stated condition met, evidence cited |
+| KNOWN `<id>` | Condition not met, fully explained by an existing open finding (e.g. D-07, S-06). No new row |
+| FAIL | Condition not met, not explained by an existing finding ⇒ new row with a severity |
+| BLOCKED | Could not run (access, dependency on another check or open O- item) |
+| DONE / OPEN | For `K` checks only (Keagan-owned: decisions, vendor dashboards, human listening) |
+| VOID | Check text was wrong (G-3); its replacement is graded instead |
+
+**Severity** of a FAIL = the section's `Fail sev` unless the check overrides it. Scale as this file:
+P1 wrong information / data or security risk / broken core flow · P2 bug with a workaround · P3 polish.
+
+**Section score** (reported, not a gate) = PASS ÷ (PASS + KNOWN + FAIL + BLOCKED).
+
+**Verdict — GO only if all four hold, else NO-GO listing the blocking ids:**
+1. Tier 0: every check PASS.
+2. No P1 or P2 finding cited by any check (KNOWN or new FAIL) is still open. Closed = ✅ FIXED and the check re-run to PASS, or ⚪ ACCEPTED by Keagan in writing. P3s are listed, never block.
+3. No BLOCKED check remains, except one Keagan ⚪ ACCEPTS as not-run.
+4. Every `K` check DONE or ⚪ ACCEPTED.
+
+(Rev 2 used "section ≥95%". With ≤12 checks per section that meant 100%, and every already-known
+finding failed its section, so GO was impossible by construction. Replaced by rule 2.)
+
+**Check types:** `N` native Claude Code on Keagan's Windows checkout (git, `node_modules`, `npx vercel`
+authed) · `B` real browser on the live site (Claude browser on Keagan's device, or Playwright from
+`N`) · `R` repo-only (any session, incl. cloud) · `K` Keagan. The cloud sandbox cannot reach
+notchplans.com (proxy 403), so every `B` check needs Keagan's device.
+
+### V.3 Setup (do before V-01; tick each)
+- [ ] S-a Create `audit/full-app/` (`verify --out` does not mkdir).
+- [ ] S-b Read-only SQL runner `audit/full-app/sql.mjs`: `@prisma/client` from the repo, runs each query inside `BEGIN READ ONLY` via `$queryRawUnsafe`, prints rows; run as `npx dotenv -e .env.local -- node audit/full-app/sql.mjs "<query>"`. Tables use Prisma model names, quoted (`"Plan"`, `"BoardDesign"`).
+- [ ] S-c Sample plans: sort published slugs (`content/plans/*.json` with `"published": true`) alphabetically, take indices 0, 58, 116, … (every 58th) → 10 slugs, saved to `audit/full-app/sample.txt`. Deterministic, no RNG.
+- [ ] S-d Test users A, B, C. While Clerk is on DEV keys (O-02), sign up with a `+clerk_test` email and code `424242` (Clerk test mode; AS-OF NOT-VERIFIED, re-check Clerk docs first). Run every multi-user check BEFORE O-02 switches keys, or Keagan supplies test accounts.
+- [ ] S-e Viewports 375×812, 768×1024, 1440×900. Browsers Chrome, Safari (WebKit via Playwright counts), Firefox.
+
+**Review focus (most likely to hurt a customer, not covered by any test today):**
+1. Wrong numbers on a plan or board (cut list, board feet, shopping qty) → wasted lumber. V-30..V-45.
+2. User B reading or changing user A's saves, designs, reviews, photos or shopping list. V-10..V-19.
+3. A hostile upload or oversized payload reaching storage or the DB. V-20..V-23.
+4. Prod silently broken (deploy blocked, CI not running, env var unset) with nobody told. V-01..V-08.
+5. A private page cached on a shared device after sign-out. V-60..V-63.
+
+### Tier 0 — Platform preconditions
+Objective: the site under audit is the code and content in `main`, fully configured. · Fail sev: P1
+- [ ] V-01 `R` Latest Production deploy is READY and is `main` HEAD. Run: `gh api "repos/klatar200/Woodworking-Plan/deployments?environment=Production&per_page=1"` → `sha` + its latest status `state`, vs `git rev-parse origin/main`. PASS = same SHA, state `success`.
+- [ ] V-02 `R` CI runs on every push to `main`. Run: `gh api "repos/klatar200/Woodworking-Plan/actions/runs?branch=main&per_page=10"`. PASS = each of the last 3 `main` SHAs has a run with `conclusion: success` (`cancelled` from concurrency does not count). 2026-12-07: none for `b16aac6` → suspect FAIL.
+- [ ] V-03 `N` Every Production env var in the `src/env.ts` schema is set. Run: `npx vercel env ls production` (names only, G-10). PASS = `DATABASE_URL`, `DIRECT_URL`, Clerk publishable + secret, `CLERK_WEBHOOK_SIGNING_SECRET`, `R2_PUBLIC_HOST`, `UPSTASH_REDIS_REST_URL` + `_TOKEN` (S-22), `BLOB_READ_WRITE_TOKEN`, `ADMIN_USER_IDS` present, and no secret-bearing name starts `NEXT_PUBLIC_`.
+- [ ] V-04 `N` Prod schema = repo migrations. Run: `npx dotenv -e .env.local -- prisma migrate status`. PASS = output contains "Database schema is up to date".
+- [ ] V-05 `N` Prod content = repo content. Run: S-b `select count(*) from "Plan" where published` vs count of JSON with `"published": true` (585 on 2026-12-07). PASS = equal (C-01 says a prod seed is pending → suspect FAIL).
+- [ ] V-06 `B` `GET /api/health`. PASS = HTTP 200, body `status:"ok"`, `services.database.status:"ok"`.
+- [ ] V-07 `N` `npm run verify -- --out audit/full-app/V-07.txt` and `node scripts/audit-gate.mjs`. PASS = VERIFY SUMMARY all PASS and audit-gate exit 0.
+- [ ] V-08 `R` No payment path exists (none approved, O-05). Run: `grep -rnE "from ['\"](@?stripe|@paddle|@lemonsqueezy)" src` and check `package.json` dependencies for `stripe`, `@stripe/*`, `@paddle/*`, `@lemonsqueezy/*`. PASS = 0 hits in both, and `src/app/settings/billing/page.tsx` renders no `<form>`. (A plain `stripe|affiliate` grep hits the "Classic stripe" template and the "no affiliate links" copy.)
+
+### Tier 1a — Auth and data isolation
+Objective: no visitor can read or change data that is not theirs; private pages need a session. · Fail sev: P1
+- [ ] V-10 `R` `src/lib/public-routes.ts` is an allowlist and no private prefix (sw-policy `NEVER_CACHE_PREFIXES` minus `/api`, `/sign-in`, `/sign-up`) matches any entry. Run: one-off node call of the matcher per prefix (script in `audit/full-app/`). PASS = 0 matches; `auth.test.ts` + `route-modules.test.ts` pass in V-07.
+- [ ] V-11 `B` Signed out, GET `/saved`, `/builds`, `/workshop`, `/settings`, `/settings/profile`, `/settings/workshop`, `/shopping-list`, `/designer`, `/designer/library`, `/designer/<A-id>`, `/designer/<A-id>/build`, `/designer/<A-id>/print`. PASS = every one answers 3xx to a sign-in page (Clerk-hosted `*.accounts.dev` on DEV keys, or `/sign-in`) and none returns A's data. (`/plans/*` incl. `/build` and `/boards` is public by design, `public-routes.ts:43`.)
+- [ ] V-12 `R` No action or lib reads identity from input. Run: `grep -rnE "formData.get\(['\"]userId|params\.userId|searchParams.*userId" src`. PASS = 0 hits, and every exported action in `src/app/actions/*.ts` except `recordPlanViewAction` (anonymous by design, V-26) gets the user via `getCurrentUser()`/`requireUser()` directly or through the lib function it calls (evidence lists each action → file:line).
+- [ ] V-13 `B` As B, open/print/build A's design id; submit update/delete/copy and `addBoardDesignToShoppingListAction` with A's id (devtools-edited form). PASS = every page 404 (not 403), A's `BoardDesign` row identical before/after (S-b), B's shopping list gains nothing.
+- [ ] V-14 `B` As B, submit rename/delete/add/remove with A's collection id (devtools-edited form). PASS = A's `Collection`/`CollectionPlan` rows identical before/after.
+- [ ] V-15 `B` As B, `deleteReviewAction`/`deletePhotoAction` with A's ids. PASS = A's review row exists and its photo URL still answers 200.
+- [ ] V-16 `B` As B, `removeFromShoppingListAction` with A's entry id. PASS = A's entry still exists.
+- [ ] V-17 `B`+`R` As B (non-admin): no moderation control renders on a plan with A's review, and a forged admin delete leaves the review. `R`: `reviews.test.ts:144` (isAdmin) passes in V-07 and `src/lib/admin.ts` returns false when `ADMIN_USER_IDS` is unset. PASS = all.
+- [ ] V-18 `N`+`B` Unpublished plans unreachable, 3 `published:false` slugs. PASS = `/plans/<slug>` and `/plans/<slug>/print` 404; absent from `/browse?q=<title>`; add-to-shopping-list with the slug adds nothing; and every `prisma.plan.` call outside `src/lib/plans.ts` (2026-12-07: `views.ts:57`, `reviews.ts:65`, `likes.ts:35`, `saves.ts:85`, `recommendations.ts:299`) has `published: true` in its `where`.
+- [ ] V-19 `B` Open redirect: trigger any action bounce (missing field) with `returnTo` = `//evil.com`, `https://evil.com`, `/\evil.com`. PASS = final URL host is notchplans.com in all three.
+
+### Tier 1b — Uploads, input limits, abuse
+Objective: hostile or oversized input is rejected without a 500 and never reaches storage. · Fail sev: P1
+- [ ] V-20 `B` Build-photo upload with **JavaScript disabled** for the page (the client island downscales >1 MB and strips EXIF, which would hide the server path). Per file, PASS = JPEG with GPS EXIF → stored, served as WebP, `exiftool` shows no GPS · PNG renamed `.jpg` → stored as WebP (type from magic bytes) · HTML renamed `.jpg` → rejected, nothing stored · 20 MB JPEG → rejected (4 MB cap or Vercel 413), nothing stored · 20000×20000 PNG (small file) → rejected by pixel cap. No 5xx from the app in `npx vercel logs` for the window.
+- [ ] V-21 `B` For every FormData action in `src/app/actions/` (all except `recordPlanViewAction`), submit its real form with devtools edits: (a) required field removed, (b) `"5abc"` / `"1e9"` in an int field, (c) a 100 KB string. PASS = every response is a redirect (303), no 5xx in `npx vercel logs` for the window.
+- [ ] V-22 `B` Rate limit live (needs V-03 Upstash PASS): like/unlike until the limit in `src/lib/rate-limit.ts` is crossed once (G-6). PASS = next request bounces with `?notice=slow-down`.
+- [ ] V-23 `B` Submit a 40 KiB designer config (devtools-edited). PASS = redirect carries `?notice=design-too-large` and no new `BoardDesign` row.
+
+### Tier 1c — Account lifecycle, legal, hidden surfaces
+Objective: a deleted account leaves nothing behind; dev and webhook surfaces are closed; legal pages exist before real users. · Fail sev: P1
+- [ ] V-24 `B` Sign-up, sign-in, sign-out as C (S-d); `/settings/security` renders Clerk's profile (password, 2FA, delete account). PASS = each flow ends on the expected page, signed-out header shows Sign in.
+- [ ] V-25 `B` Delete user C (has a save, review, photo, design, shopping entry) from `/settings/security`. PASS = webhook delivery 200 in Clerk, 0 rows for C in every user-owned table (S-b), photo URL 404. BLOCKED until O-04.
+- [ ] V-26 `R` `PlanView` has no `userId` column (`prisma/schema.prisma`); `views.test.ts`, `view-logger.test.tsx` pass in V-07. PASS = both.
+- [ ] V-27 `K` Privacy Policy + Terms live (S-03); Kreg attribution live with correct FAQ copy (S-04). DONE = both reachable from the footer.
+- [ ] V-28 `B` `GET /dev/diagrams` in prod. PASS = 404.
+- [ ] V-29 `B` `POST /api/webhooks/clerk` with a `user.deleted` body and no/invalid Svix headers. PASS = 4xx and no user row removed.
+
+### Tier 2a — Logic correctness: plans and calculators
+Objective: every number a customer buys or cuts from is right. · Fail sev: P1
+- [ ] V-30 `R` `content.test.ts` passes in V-07 and `node scripts/validate-plans.mjs` exits 0. PASS = both.
+- [ ] V-31 `R` Importer fraction bug (S-19/C-02/C-03): a test asserting `"5 1/2"` parses to 5.5 exists and passes, and the catalog was re-imported after it. PASS = both. Open today → KNOWN S-19; don't re-audit.
+- [ ] V-32 `R` Cut-optimizer invariants (CLAUDE.md §7: kerf, ripping lanes, `totalBoards` = physical boards, loud impossibles, determinism, `yieldRatio` denominator) are each pinned by a test in `cut-optimizer.test.ts` (2026-12-07: `:43`, `:100`, `:237`, `:323`, `:381`) and those pass in V-07. PASS = one test per invariant named in evidence + all pass.
+- [ ] V-33 `B` For the 10 sample plans: every cut-list row, board-plan board count and shopping quantity on screen equals the JSON / optimizer output, and no dimension cell matches `\d\.\d`. PASS = 10/10.
+- [ ] V-34 `R` Shopping list merges only on exact (name, unit, species) and never combines units; `shopping-list.test.ts` passes in V-07. PASS = both. (S-09 cited if hit.)
+- [ ] V-35 `B` No dollar figure public: `document.body.innerText` of `/`, `/browse`, the 10 sample plans and their print views. PASS = regex `\$\s?\d` has 0 matches. (Raw HTML would match RSC flight data like `"$1"`.)
+- [ ] V-36 `B` Workshop set to 3 tools; "plans I can build" first page. PASS = every result's essential tools ⊆ the 3 owned (S-b per result).
+
+### Tier 2b — Board designer
+Objective: designs save safely and the build guide, cut list and board feet match the design. Known P1s D-01..D-04 are cited, not re-found. · Fail sev: P1
+- [ ] V-40 `R` Every `tests/board-designer-*` and `tests/designer-*` file passes in V-07. PASS = all.
+- [ ] V-41 `B` For each of the 9 templates in `src/lib/board-designer/templates.ts` (classic-stripe, checkerboard, butcher-block, accent-stripe, plaid, brick, diagonal, thue-morse, harlequin): hand-compute board feet per species and the cut list from the template dimensions. PASS = screen within 0.01 bd ft and exact cut sizes. A mismatch explained by D-01/D-02/D-03 = KNOWN; any other = new D- row.
+- [ ] V-42 `B` Save → reload → library → reopen → copy → delete, in Chrome, Safari, Firefox. PASS = reopened config JSON identical to saved (S-b diff), copy gets a new id, delete removes it from the library.
+- [ ] V-43 `B` Edit a saved design without saving, then open Build Plan, Print, Add to shopping list. PASS = each shows the edited design or asks to save first. Expected KNOWN D-07. · Fail sev: P2
+- [ ] V-44 `B` With an unsaved draft, sign out, sign in as B in the same tab. PASS = no `sessionStorage` key starting `notch:designer-draft:` and B sees no draft.
+- [ ] V-45 `B` Chrome with `--disable-webgl`. PASS = fallback text shows, 2D view renders, no uncaught console error. · Fail sev: P2
+
+### Tier 2c — Library and catalog features
+Objective: every signed-in feature from BUSINESS_PLAN MVP 1–8 works and persists. · Fail sev: P2 (P1 where noted)
+- [ ] V-50 `B` Save/unsave, create/rename/delete collection, add/remove plan. PASS = each change visible after a hard reload and matches S-b.
+- [ ] V-51 `B` Like, then double-click like. PASS = like count rises by exactly 1, and `/browse?sort=popular` order matches S-b like counts (Trending ranks by 7-day views, `sort.ts:16`).
+- [ ] V-52 `B` Review without rating; with rating + photo; a second review on the same plan. PASS = first bounces with `?notice=rating-required`; second shows with photo and updated average; third creates no second review row.
+- [ ] V-53 `B` New user C (0 saves): `/browse?sort=recommended` order equals `/browse?sort=trending` order (cold start, no personalised claim); `recommendations.test.ts` passes in V-07. PASS = both. · Fail sev: P1
+- [ ] V-54 `B` `/builds` as A shows only A's reviews/photos. PASS = count equals S-b count for A.
+- [ ] V-55 `B` For each filter (category, difficulty, cost tier, time, tools) and each sort: result count = S-b count over published plans; last page reachable and correct; `q` of 3,000 chars returns 200 (S-14). PASS = all.
+- [ ] V-56 `B` `/paths` with 0 paths. PASS = no text containing `npm run` or `db:seed`. Expected KNOWN S-06.
+- [ ] V-57 `B` Plan page and build mode (`/plans/<slug>/build`) for 3 sample plans: every step renders, images load (no CSP violation in console, C-08), step progress persists after reload. PASS = all three.
+- [ ] V-58 `B` Profile/preferences/workshop edits persist after reload; light/dark toggle survives reload with first-paint `<html>` class matching the cookie; `/settings/billing`, `/settings/terms`, `/offline` render (200, an `h1`); `/profile` redirects into `/settings`; `/paths/unknown` 404s. PASS = all.
+
+### Tier 2d — Offline, PWA, print
+Objective: saved plans work with no signal, and nothing private survives sign-out. · Fail sev: P1 (V-60, V-62) / P2 (V-61, V-63)
+- [ ] V-60 `R` Every private prefix in V-11 is asserted non-cacheable somewhere in `tests/offline.test.ts`, which passes in V-07. PASS = none missing.
+- [ ] V-61 `B` Install the PWA (Chrome desktop or Android + iOS Safari), save a plan, go offline. PASS = saved plan and its print view render offline on both.
+- [ ] V-62 `B` Download library, sign out, read Cache Storage in devtools. PASS = the private cache (`PRIVATE_CACHE_NAME` in `public/sw-policy.js`) has 0 entries and the public cache has 0 URLs under any V-11 prefix.
+- [ ] V-63 `B` Print preview → PDF of one plan and one design in Chrome, Safari, Firefox. PASS = print `color` black / `background` white (computed under `emulateMedia('print')`), cut-list rows `break-inside: avoid`, `thead` computed `display: table-header-group`, no dimension cell matching `\d\.\d`.
+
+### Tier 3a — UX, accessibility, performance
+Objective: usable on phone, tablet, desktop in every major browser, by keyboard and screen reader, and fast. · Fail sev: P2
+- [ ] V-70 `B` Playwright from `N`: every public + private page × S-e viewports × S-e browsers. PASS = `document.documentElement.scrollWidth <= clientWidth`, 0 console errors (font-preload warning S-15 and Clerk dev-keys warning S-16 excluded), exactly 1 `<main>`.
+- [ ] V-71 `B` Keyboard only: sign in, apply a browse filter, save a plan, edit a designer strip. PASS = each flow completes with Tab/Enter/Space/arrows only and every focused element has a non-zero computed outline or box-shadow. (D-11 cited if hit.)
+- [ ] V-72 `B` `@axe-core/playwright` (scratch install, G-1) on every page, light and dark. PASS = 0 `serious` or `critical` violations.
+- [ ] V-73 `K` Screen reader (NVDA) on a plan page and the designer: headings and control names announced; one designer edit produces ≤1 announcement (D-20 cited if hit). DONE = Keagan's listening notes in `audit/full-app/V-73.md`.
+- [ ] V-74 `B` Lighthouse mobile (lab, scratch install) on `/`, `/browse`, one plan, `/designer`. PASS = LCP ≤ 2.5 s, CLS ≤ 0.1, TBT ≤ 200 ms on each. (Lab has no INP; TBT is its proxy. Thresholds AS-OF NOT-VERIFIED — re-check web.dev first.)
+- [ ] V-75 `N` `npm run build` route table. PASS = `/designer` First Load JS ≤ 135 kB (123 kB at Sprint 66, SPRINT_LOG.md:571, + 10%; stale baseline — record the new value either way).
+- [ ] V-76 `K` Free-tier headroom this month: Vercel function invocations + bandwidth, Neon compute hours + storage, R2 operations, Upstash commands. DONE = values + limits + AS-OF date recorded; any > 50% of its free limit filed as an O- row (tier change ⇒ stop, CLAUDE.md §4).
+
+### Tier 3b — Ops, security headers, SEO
+Objective: problems are noticed and recoverable; public pages are secure and presentable. · Fail sev: P2 (V-82 P1)
+- [ ] V-80 `K` Failed prod deploy or 503 health alerts Keagan within 1 day (O-07). DONE = alert fired once in a test.
+- [ ] V-81 `K` Backup/restore (O-08). DONE = one point-in-time restore of the Neon branch performed and its duration recorded.
+- [ ] V-82 `B` Response headers on `/`, a plan, `/designer`. PASS = CSP with a nonce + `'strict-dynamic'` + `frame-ancestors`, `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, on all three.
+- [ ] V-83 `B` Unknown URL and `/plans/does-not-exist` → branded 404 with a heading (S-05); `/browse` title ≠ `/` title (S-07); private pages send `noindex` (S-10). PASS = all; expected KNOWN S-05/S-07/S-10.
+- [ ] V-84 `K` Clerk prod keys (O-02), secrets rotated (O-01), dev DB split (O-03). DONE = all three. Run after every multi-user `B` check (S-d).
+
+### Close-out
+- [ ] V-98 Fresh-context grader (G-8) writes `audit/full-app/SCORECARD.md`: one result per id, section scores, GO/NO-GO verdict with blocking ids. New findings appended to the tables below by the runner, citing the SCORECARD line.
+- [ ] V-99 Delete users A/B/C from `/settings/security`. PASS = S-b shows 0 rows owned by them. Needs O-04 (else BLOCKED; their rows stay until the webhook is live).
+
+---
+
 ## O — Operational go-live checklist (already decided; collected here)
 
 | Id | Item | Status | Source |
